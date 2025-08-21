@@ -51,6 +51,7 @@ class _HomePageState extends State<HomePage> {
       setState(() {
         _statusMessage = "오류: ${e.toString().replaceFirst("Exception: ", "")}";
       });
+      print("오류: ${e.toString().replaceFirst("Exception: ", "")}");
     } finally {
       setState(() {
         _isLoading = false;
@@ -174,10 +175,22 @@ class _HomePageState extends State<HomePage> {
             // URL 입력 필드와 정보 가져오기 버튼
             TextField(
               controller: _urlController,
-              decoration: const InputDecoration(
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
                 labelText: "다운로드할 링크 입력",
                 hintText: "유튜브, X, 인스타그램 링크",
+                // 기본 상태 (포커스 없을 때)
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8.0),
+                  borderSide: BorderSide(color: Colors.amberAccent.shade400),
+                ),
+                // 포커스 됐을 때
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8.0),
+                  borderSide: BorderSide(
+                    color: Colors.amberAccent,
+                    width: 2.0, // 포커스 시 두께를 약간 두껍게
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: 12),
@@ -243,8 +256,8 @@ class _HomePageState extends State<HomePage> {
                           },
                         ),
                       ),
-                      title: Text('플랫폼: ${media.platform}'),
-                      subtitle: Text('미디어 종류: ${media.mediaType}'),
+                      title: Text('${media.platform}'),
+                      subtitle: Text('${media.mediaType}'),
                       trailing: _buildTrailingWidget(media),
                     ),
                   );

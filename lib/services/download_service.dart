@@ -23,18 +23,13 @@ class DownloadService {
     MediaInfo media, {
     required DownloadProgressCallback onProgress,
   }) async {
-    // 1. 파일을 임시 디렉토리에 다운로드합니다.
+    // 1. 원본 파일명 가져오기 시도 (실패 시 기존 방식으로 대체)
+    final fileName = await _getOriginalFilename(media);
+
+    // 2. 파일을 임시 디렉토리에 다운로드합니다.
     final tempDir = await getTemporaryDirectory();
-    // 파일 이름에 확장자가 없던 문제를 해결합니다.
-    // mediaType을 사용하여 .jpg, .mp4 등의 확장자를 붙여줍니다.
-    final id = Uri.parse(media.downloadUrl).pathSegments.last;
-    final extension = media.mediaType.toLowerCase();
-    final fileName = '$id.$extension';
     final tempPath = '${tempDir.path}/$fileName';
 
-    print(
-      'id: ${media.id}, downloadUrl: ${media.downloadUrl},fileName: ${fileName}, tempPath:${tempPath}',
-    );
     await _dio.download(
       media.downloadUrl,
       tempPath,
@@ -42,10 +37,10 @@ class DownloadService {
           onProgress(media.id, received, total),
     );
 
-    // 2. 임시 파일을 갤러리(앨범)에 저장합니다.
+    // 3. 임시 파일을 갤러리(앨범)에 저장합니다.
     final bool success = await GalleryService.saveToGallery(tempPath);
 
-    // 3. 임시 파일을 삭제합니다.
+    // 4. 임시 파일을 삭제합니다.
     final tempFile = File(tempPath);
     if (await tempFile.exists()) {
       await tempFile.delete();
@@ -57,5 +52,32 @@ class DownloadService {
     } else {
       throw Exception("앨범에 파일을 저장하는데 실패했습니다.");
     }
+  }
+
+  /// HTTP HEAD 요청을 보내 Content-Disposition 헤더에서 원본 파일명을 추출합니다.
+  ///
+  /// 헤더가 없거나 파싱에 실패하면 기존 방식대로 파일명을 생성하여 반환합니다.
+  Future<String> _getOriginalFilename(MediaInfo media) async {
+    try {
+      final response = await _dio.head(media.downloadUrl);
+      final contentDisposition = response.headers.value('content-disposition');
+
+      if (contentDisposition != null) {
+        // 예: attachment; filename="cool_image.jpg"
+        final regExp = RegExp('filename="([^"]+)"');
+        final match = regExp.firstMatch(contentDisposition);
+        if (match != null && match.group(1) != null) {
+          return Uri.decodeComponent(match.group(1)!);
+        }
+      }
+    } catch (e) {
+      // ignore: empty_catches
+      // HEAD 요청 실패, 타임아웃, 또는 헤더 파싱 오류 등은 무시하고 대체 로직으로 넘어갑니다.
+    }
+
+    // 대체 로직: 파서가 미리 준비한 media.id와 media.mediaType을 조합하여 파일명 생성
+    final id = media.id;
+    final extension = media.mediaType.toLowerCase();
+    return '$id.$extension';
   }
 }
