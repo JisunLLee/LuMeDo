@@ -1,12 +1,9 @@
-import 'dart:io';
-
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
-import 'dart:io';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../models/media_info.dart';
 import '../services/media_fetch_service.dart';
+import '../services/download_service.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -16,7 +13,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  final Dio _dio = Dio();
+  final DownloadService _downloadService = DownloadService();
   final MediaFetchService _mediaFetchService = MediaFetchService();
   final TextEditingController _urlController = TextEditingController();
   String _statusMessage = "";
@@ -61,6 +58,40 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<bool> _requestPermissions() async {
+    // Android 13+는 세분화된 미디어 권한이 필요합니다.
+    // 앱이 이미지와 비디오를 모두 다루므로 두 권한을 함께 요청합니다.
+    // permission_handler가 OS 버전에 맞춰 자동으로 올바른 권한을 요청합니다.
+    Map<Permission, PermissionStatus> statuses = await [
+      Permission.photos,
+      Permission.videos,
+    ].request();
+
+    // 하나 이상의 권한이 허용되면 진행합니다.
+    // 구형 Android에서는 photos와 videos 모두 storage 권한에 해당하여 상태가 동일합니다.
+    final bool isGranted =
+        statuses[Permission.photos] == PermissionStatus.granted ||
+        statuses[Permission.videos] == PermissionStatus.granted;
+
+    if (isGranted) {
+      return true;
+    }
+
+    // 하나라도 영구적으로 거부되었다면 설정 화면으로 안내합니다.
+    final bool isPermanentlyDenied =
+        statuses[Permission.photos] == PermissionStatus.permanentlyDenied ||
+        statuses[Permission.videos] == PermissionStatus.permanentlyDenied;
+
+    if (isPermanentlyDenied) {
+      await openAppSettings();
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('앨범에 저장하려면 미디어 접근 권한이 필요합니다.')),
+    );
+    return false;
+  }
+
   // 개별 미디어를 다운로드하는 함수 (UI 연결용)
   Future<void> _downloadMediaItem(MediaInfo media) async {
     // 이미 다운로드 중이거나 완료되었으면 다시 시작하지 않음
@@ -74,38 +105,32 @@ class _HomePageState extends State<HomePage> {
     }
 
     try {
-      // 1. 저장할 경로 가져오기 (Android/iOS 호환)
-      // getExternalDownloadsDirectory()는 사용자가 접근 가능한 'Downloads' 폴더를 반환합니다.
-      final Directory? dir = await getExternalStorageDirectory();
-      if (dir == null) {
-        throw Exception("다운로드 폴더를 찾을 수 없습니다. 저장 권한을 확인해주세요.");
+      // 1. 권한 요청 및 확인
+      final hasPermission = await _requestPermissions();
+      if (!hasPermission) {
+        return; // 권한이 없으면 다운로드를 시작하지 않음
       }
-
-      // 2. 파일명 생성 (URL에서 마지막 부분을 가져오거나 고유 ID 사용)
-      final uri = Uri.parse(media.downloadUrl);
-      final String fileName = uri.pathSegments.last;
-      final String savePath = '${dir.path}/$fileName';
 
       setState(() {
         _downloadProgress[media.id] = 0.0; // 다운로드 시작 표시
       });
 
-      // 3. Dio를 사용하여 파일 다운로드
-      await _dio.download(
-        media.downloadUrl,
-        savePath,
-        onReceiveProgress: (received, total) {
+      // DownloadService를 사용하여 파일 다운로드
+      final String fileName = await _downloadService.downloadMedia(
+        media,
+        onProgress: (mediaId, received, total) {
           if (total != -1) {
             if (mounted) {
               setState(() {
                 // 진행률 업데이트
-                _downloadProgress[media.id] = received / total;
+                _downloadProgress[mediaId] = received / total;
               });
             }
           }
         },
       );
 
+      // 다운로드 완료 처리
       if (mounted) {
         setState(() {
           _downloadProgress[media.id] = 1.0; // 다운로드 완료 표시
@@ -115,7 +140,9 @@ class _HomePageState extends State<HomePage> {
         ).showSnackBar(SnackBar(content: Text('다운로드 완료: $fileName')));
       }
     } catch (e) {
+      // 다운로드 실패 처리
       if (mounted) {
+        print(e.toString());
         setState(() {
           _downloadProgress[media.id] = -1.0; // 오류 표시
         });
